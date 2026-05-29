@@ -1,0 +1,122 @@
+services:
+  redis:
+    image: redis:7
+    container_name: nvvn-redis
+    restart: always
+    ports:
+      - "6379:6379"
+
+  db:
+    image: postgres:15
+    container_name: nvvn-postgres
+    restart: always
+    env_file:
+      - .env.dev
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT}:5432"
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: nvvn-web
+    restart: always
+    entrypoint: ./entrypoint.sh
+    volumes:
+      - .:/app
+      - pip_cache:/root/.cache/pip
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env.dev
+    depends_on:
+      - db
+      - redis
+
+  worker_default:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: nvvn-worker-default
+    restart: always
+    entrypoint: ./celery-entrypoint.sh
+    command: celery -A config worker -Q default --concurrency=2 --loglevel=info
+    volumes:
+      - .:/app
+    env_file:
+      - .env.dev
+    depends_on:
+      - db
+      - redis
+      - web
+
+  worker_training:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: nvvn-worker-training
+    restart: always
+    entrypoint: ./celery-entrypoint.sh
+
+    # 🔥 IMPORTANT FIX
+    command: celery -A config worker -Q training --concurrency=1 --loglevel=info --max-tasks-per-child=1
+
+    volumes:
+      - .:/app
+    env_file:
+      - .env.dev
+    depends_on:
+      - db
+      - redis
+      - web
+
+    # 🔥 MEMORY LIMIT (MOST IMPORTANT)
+    deploy:
+      resources:
+        limits:
+          memory: 6g
+
+  beat:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: nvvn-beat
+    restart: always
+    entrypoint: ./celery-entrypoint.sh
+    command: celery -A config beat -l info
+    volumes:
+      - .:/app
+    env_file:
+      - .env.dev
+    depends_on:
+      - db
+      - redis
+      - web
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: nvvn-pgadmin
+    restart: always
+    env_file:
+      - .env.dev
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD}
+      PGADMIN_CONFIG_SERVER_MODE: ${PGADMIN_CONFIG_SERVER_MODE}
+    ports:
+      - "${PGADMIN_PORT}:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      - db
+
+volumes:
+  postgres_data:
+  pip_cache:
+  pgadmin_data:
